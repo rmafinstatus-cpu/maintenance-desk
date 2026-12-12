@@ -1,10 +1,15 @@
 {
   "name": "Maintenance Desk",
   "short_name": "Maint Desk",
+  "description": "Daily maintenance, attendance and requests for RMA Finance",
   "start_url": "/",
+  "scope": "/",
   "display": "standalone",
-  "background_color": "#14284b",
-  "theme_color": "#14284b",
+  "orientation": "portrait",
+  "background_color": "#0f2147",
+  "theme_color": "#0f2147",
+  "categories": ["productivity", "business", "utilities"],
+  "lang": "en-IN",
   "icons": [
     { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
   ]
