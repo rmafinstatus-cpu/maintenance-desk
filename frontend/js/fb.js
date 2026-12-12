@@ -563,11 +563,27 @@
       var l = s && s.exists && Array.isArray(s.data().list) ? s.data().list : [];
       return l.filter(function (x) { return x && x.id; }).map(function (x) { return { id: str(x.id).toLowerCase(), name: str(x.name) || str(x.id) }; });
     }
-    var srv = LOGIN_DOC().get({ source: 'server' }).then(norm);
-    var timeout = new Promise(function (_, rej) { setTimeout(function () { rej(E('timeout')); }, 7000); });
-    return Promise.race([srv, timeout]).catch(function () {
-      return LOGIN_DOC().get({ source: 'cache' }).then(norm);
-    });
+    function withTimeout(p, ms) { return Promise.race([p, new Promise(function (_, rej) { setTimeout(function () { rej(E('timeout')); }, ms); })]); }
+    // 1) Firestore public doc (fast)  2) Apps Script web app (backup, no Firestore rule needed)  3) offline cache
+    function fromGas() {
+      var url = CFG.PHOTO_API_URL;
+      if (!url) return Promise.reject(E('PHOTO_API_URL missing'));
+      return withTimeout(fetch(url + (url.indexOf('?') < 0 ? '?' : '&') + 'action=staffList&t=' + Date.now(), { redirect: 'follow' })
+        .then(function (r) { return r.json(); })
+        .then(function (j) {
+          if (!j || !j.ok || !Array.isArray(j.list)) throw E((j && j.error) || 'Apps Script staffList not available (redeploy web app)');
+          return j.list.filter(function (x) { return x && x.id; }).map(function (x) { return { id: str(x.id).toLowerCase(), name: str(x.name) || str(x.id) }; });
+        }), 12000);
+    }
+    return withTimeout(LOGIN_DOC().get({ source: 'server' }).then(norm), 7000)
+      .then(function (l) { if (!l.length) throw E('public/staffList empty'); return l; })
+      .catch(function (e) {
+        console.warn('[MD] login list (Firestore):', e && (e.code || e.message) || e);
+        return fromGas().catch(function (e2) {
+          console.warn('[MD] login list (Apps Script):', e2 && e2.message || e2);
+          return LOGIN_DOC().get({ source: 'cache' }).then(norm, function () { return []; });
+        });
+      });
   }
 
   /* ---------------------------- delete staff --------------------------- */
