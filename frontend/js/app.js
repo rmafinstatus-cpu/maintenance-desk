@@ -200,22 +200,70 @@
     renderLogin();
   }
 
+  /* login dropdown helpers */
+  function loginCache() {
+    try { var l = JSON.parse(LS.get('staffList') || '[]'); return Array.isArray(l) ? l.filter(function (x) { return x && x.id; }) : []; } catch (e) { return []; }
+  }
+  function saveLoginCache(staff) {
+    var l = (staff || []).filter(function (s) { return s.active !== false; }).map(function (s) { return { id: s.id, name: s.name || s.id }; })
+      .sort(function (a, b) { return a.name.toLowerCase() < b.name.toLowerCase() ? -1 : a.name.toLowerCase() > b.name.toLowerCase() ? 1 : 0; });
+    if (l.length) LS.set('staffList', JSON.stringify(l));
+  }
+  function fillLoginSelect(list, loading) {
+    var sel = $('#l-sel'); if (!sel) return;
+    var prev = sel.value && sel.value !== '__loading' ? sel.value : (LS.get('lastId') || '');
+    var hi = S.lang === 'hi';
+    var names = {}; list.forEach(function (x) { names[x.name] = (names[x.name] || 0) + 1; });
+    var h = loading ? '<option value="__loading">' + (hi ? 'लोड हो रहा है…' : 'Loading staff…') + '</option>'
+      : '<option value="">' + (hi ? '— अपना नाम चुनें —' : '— Select your name —') + '</option>';
+    h += list.map(function (x) { return '<option value="' + esc(x.id) + '">' + esc(x.name) + (names[x.name] > 1 ? ' (' + esc(x.id) + ')' : '') + '</option>'; }).join('');
+    h += '<option value="__other">' + (hi ? '✎ Staff ID टाइप करें' : '✎ Type Staff ID') + '</option>';
+    sel.innerHTML = h;
+    var ids = list.map(function (x) { return x.id; });
+    if (!loading && !list.length) sel.value = '__other';
+    else if (prev === '__other') sel.value = '__other';
+    else if (ids.indexOf(prev) >= 0) sel.value = prev;
+    syncLoginMode(false);
+  }
+  function syncLoginMode(focus) {
+    var sel = $('#l-sel'), inp = $('#l-id'); if (!sel || !inp) return;
+    var other = sel.value === '__other';
+    inp.classList.toggle('hidden', !other);
+    inp.required = other;
+    if (focus) { if (other) inp.focus(); else if (sel.value) $('#l-pw').focus(); }
+  }
+
   function renderLogin() {
     document.body.classList.toggle('hi', S.lang === 'hi');
     $('#app').innerHTML =
       '<div class="login-wrap"><form class="login-card" id="login-form" autocomplete="on">' +
       '<div class="brand"><div class="brand-logo">MD</div><div><h1>' + esc(CFG.APP_NAME || 'Maintenance Desk') + '</h1><small>' + esc(CFG.ORG_NAME || '') + '</small></div></div>' +
-      '<p class="sub">' + (S.lang === 'hi' ? 'अपनी Staff ID और पासवर्ड डालें' : 'Sign in with your Staff ID and password') + '</p>' +
-      '<label class="f">Staff ID</label><input class="inp" id="l-id" autocapitalize="none" autocomplete="username" required value="' + esc(LS.get('lastId') || '') + '">' +
+      '<p class="sub">' + (S.lang === 'hi' ? 'अपना नाम चुनें और पासवर्ड डालें' : 'Select your name and enter password') + '</p>' +
+      '<label class="f" for="l-sel">' + (S.lang === 'hi' ? 'स्टाफ का नाम' : 'Staff name') + '</label>' +
+      '<select class="inp" id="l-sel"></select>' +
+      '<input class="inp hidden" id="l-id" autocapitalize="none" autocomplete="username" placeholder="Staff ID" style="margin-top:8px" value="' + esc(LS.get('lastId') || '') + '">' +
       '<label class="f">Password</label><input class="inp" id="l-pw" type="password" autocomplete="current-password" required>' +
       '<button class="btn primary block lg" style="margin-top:18px" type="submit">' + (S.lang === 'hi' ? 'लॉग इन' : 'Sign in') + '</button>' +
       '<div style="display:flex;justify-content:space-between;align-items:center;margin-top:14px" class="small muted"><span>' + esc(CFG.ORG_NAME || '') + '</span>' +
       '<button type="button" class="btn sm ghost" id="l-lang">' + (S.lang === 'hi' ? 'English' : 'हिंदी') + '</button></div>' +
       '</form></div>';
     $('#l-lang').onclick = function () { S.lang = S.lang === 'hi' ? 'en' : 'hi'; LS.set('lang', S.lang); renderLogin(); };
+    var cached = loginCache();
+    fillLoginSelect(cached, !cached.length);
+    if (window.MDAPI.loginList) {
+      window.MDAPI.loginList().then(function (list) {
+        if (!$('#l-sel')) return;
+        if (list && list.length) { LS.set('staffList', JSON.stringify(list)); fillLoginSelect(list, false); }
+        else if (!cached.length) fillLoginSelect([], false);
+      }, function () { if ($('#l-sel') && !cached.length) fillLoginSelect([], false); });
+    } else if (!cached.length) fillLoginSelect([], false);
+    $('#l-sel').onchange = function () { syncLoginMode(true); };
     $('#login-form').onsubmit = function (e) {
       e.preventDefault();
-      var id = $('#l-id').value.trim().toLowerCase(), pw = $('#l-pw').value;
+      var sel = $('#l-sel').value;
+      var id = (sel && sel !== '__other' && sel !== '__loading' ? sel : $('#l-id').value).trim().toLowerCase(), pw = $('#l-pw').value;
+      if (!id) { toast(S.lang === 'hi' ? 'अपना नाम चुनें' : 'Please select your name', 'err'); return; }
+      if (!pw) { toast(S.lang === 'hi' ? 'पासवर्ड डालें' : 'Please enter password', 'err'); return; }
       api('login', { id: id, password: pw }, { busyText: 'Signing in…' }).then(function (j) {
         S.token = j.token; LS.set('lastId', id);
         if (!LS.get('lang') && j.user.role === 'doer') { S.lang = 'hi'; }
@@ -228,6 +276,7 @@
     return api('boot', {}, { busyText: S.lang === 'hi' ? 'लोड हो रहा है…' : 'Loading…' }).then(function (j) {
       S.me = j.me; S.today = j.today; S.staff = j.staff; S.places = j.places; S.tasks = j.tasks; S.agenda = (j.me.role === 'doer') ? j.agenda : j.agenda.filter(function (a) { return a.task.doer === j.me.id; });
       S.attendance = j.attendance; S.requests = j.requests; S.reviewQueue = j.reviewQueue;
+      saveLoginCache(j.staff);
       if (!S.boardDate) S.boardDate = S.today;
       if (!S.dashDate) S.dashDate = S.today;
       if (!S.attDate) S.attDate = S.today;
@@ -916,13 +965,38 @@
   /* ----------------------------- STAFF ------------------------------ */
   function vStaff(el) {
     el.innerHTML = '<div class="toolbar"><span class="grow muted small">' + S.staff.length + ' staff</span><button class="btn primary" id="st-new">＋ Add staff</button></div>' +
-      '<div class="tbl-wrap"><table class="tbl"><tr><th>Staff ID</th><th>Name</th><th>Job</th><th>Role</th><th>Place</th><th>Phone</th><th class="num">Tasks</th><th>Active</th></tr>' +
+      '<div class="tbl-wrap"><table class="tbl"><tr><th>Staff ID</th><th>Name</th><th>Job</th><th>Role</th><th>Place</th><th>Phone</th><th class="num">Tasks</th><th>Active</th><th></th></tr>' +
       S.staff.map(function (s) {
         var n = S.tasks.filter(function (x) { return x.doer === s.id && x.active; }).length;
-        return '<tr class="click" data-st="' + esc(s.id) + '"><td><b>' + esc(s.id) + '</b></td><td>' + esc(s.name) + '</td><td class="small">' + esc(s.job) + '</td><td><span class="tag">' + esc(s.role) + '</span></td><td>' + esc(s.place) + '</td><td class="small">' + esc(s.phone) + '</td><td class="num">' + n + '</td><td>' + (s.active ? '<span class="pill p-ok">Yes</span>' : '<span class="pill p-pending">No</span>') + '</td></tr>';
+        return '<tr class="click" data-st="' + esc(s.id) + '"><td><b>' + esc(s.id) + '</b></td><td>' + esc(s.name) + '</td><td class="small">' + esc(s.job) + '</td><td><span class="tag">' + esc(s.role) + '</span></td><td>' + esc(s.place) + '</td><td class="small">' + esc(s.phone) + '</td><td class="num">' + n + '</td><td>' + (s.active ? '<span class="pill p-ok">Yes</span>' : '<span class="pill p-pending">No</span>') + '</td>' +
+          '<td class="num">' + (s.id === S.me.id ? '' : '<button class="btn sm bad" data-st-del="' + esc(s.id) + '" title="Delete staff">🗑 Delete</button>') + '</td></tr>';
       }).join('') + '</table></div>';
     $('#st-new').onclick = function () { editStaff(null); };
-    el.onclick = function (e) { var r = e.target.closest('[data-st]'); if (r) editStaff(S.staff.filter(function (x) { return x.id === r.dataset.st; })[0]); };
+    el.onclick = function (e) {
+      var d = e.target.closest('[data-st-del]');
+      if (d) { e.stopPropagation(); confirmDeleteStaff(S.staff.filter(function (x) { return x.id === d.dataset.stDel; })[0]); return; }
+      var r = e.target.closest('[data-st]'); if (r) editStaff(S.staff.filter(function (x) { return x.id === r.dataset.st; })[0]);
+    };
+  }
+  function confirmDeleteStaff(s) {
+    if (!s || !isMd()) return;
+    if (s.id === S.me.id) { toast('Aap khud ka account delete nahi kar sakte', 'err'); return; }
+    var n = S.tasks.filter(function (x) { return x.doer === s.id && x.active; }).length;
+    var m = modal('🗑 Delete staff',
+      '<p>Kya aap <b>' + esc(s.name) + '</b> (<b>' + esc(s.id) + '</b>) ko permanently delete karna chahte hain?</p>' +
+      '<div class="note info">• Ye staff login nahi kar payega aur login list se hat jayega.<br>• Purani history (logs, attendance, requests) safe rahegi.<br>• Sirf kuch time ke liye band karna ho to <b>Edit → Active</b> untick karein.</div>' +
+      (n ? '<div class="note bad">⚠ Iske paas ' + n + ' active task hain — delete se pehle Task Master me inhe dusre staff ko assign karein ya inactive karein.</div>' : '') +
+      '<label class="f">Confirm karne ke liye Staff ID <b>' + esc(s.id) + '</b> type karein</label><input class="inp" id="sd-confirm" autocomplete="off" autocapitalize="none">',
+      '<button class="btn" data-close>Cancel</button><button class="btn bad" id="sd-go" disabled>🗑 Delete</button>');
+    var inp = $('#sd-confirm', m), go = $('#sd-go', m);
+    inp.oninput = function () { go.disabled = inp.value.trim().toLowerCase() !== s.id; };
+    inp.focus();
+    go.onclick = function () {
+      if (go.disabled) return;
+      api('deleteStaff', { id: s.id }, { busyText: 'Deleting…' }).then(function () {
+        closeModal(); toast('✔ ' + s.name + ' deleted', 'ok'); boot();
+      }).catch(fail);
+    };
   }
   function editStaff(s) {
     var isNew = !s;
@@ -935,8 +1009,10 @@
       '<div><label class="f">Phone</label><input class="inp" id="se-phone" value="' + esc(s.phone) + '"></div></div>' +
       '<label class="f">' + (isNew ? 'Password *' : 'New password (leave blank to keep)') + '</label><input class="inp" id="se-pw" type="text" autocomplete="off">' +
       '<label class="check"><input type="checkbox" id="se-act" ' + (s.active ? 'checked' : '') + '> Active (can login)</label>',
+      (!isNew && s.id !== S.me.id ? '<button class="btn bad" id="se-del" style="margin-right:auto">🗑 Delete</button>' : '') +
       '<button class="btn" data-close>Cancel</button><button class="btn primary" id="se-save">Save</button>');
     $('#se-role', m).value = s.role;
+    var del = $('#se-del', m); if (del) del.onclick = function () { confirmDeleteStaff(s); };
     $('#se-save', m).onclick = function () {
       var d = { isNew: isNew, id: $('#se-id').value.trim().toLowerCase(), name: $('#se-name').value.trim(), job: $('#se-job').value.trim(), role: $('#se-role').value, place: $('#se-place').value.trim(), phone: $('#se-phone').value.trim(), password: $('#se-pw').value.trim(), active: $('#se-act').checked };
       if (!d.id || !d.name || (isNew && !d.password)) { toast('Fill all * fields', 'err'); return; }
