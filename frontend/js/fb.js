@@ -532,7 +532,68 @@
       p = gas('setPassword', { staffId: id, password: pw });
     }
     return p.then(function () { return db.collection('staff').doc(id).set(Object.assign({}, doc, { updatedAt: FV.serverTimestamp() })); })
-      .then(function () { return { ok: true, id: id }; });
+      .then(function () {
+        var i = STAFF.findIndex(function (x) { return x.id === id; });
+        if (i >= 0) STAFF[i] = pubStaff(doc); else STAFF.push(pubStaff(doc));
+        publishLoginList();
+        return { ok: true, id: id };
+      });
+  }
+
+  /* ------------------- login dropdown (public list) ------------------- */
+  // Only Staff ID + Name of ACTIVE staff are published (no phone/role) so the
+  // login screen can show a dropdown before sign-in. MD keeps it in sync.
+  var LOGIN_DOC = function () { return db.collection('public').doc('staffList'); };
+  function loginListFromStaff() {
+    return STAFF.filter(function (s) { return s.active; })
+      .map(function (s) { return { id: s.id, name: s.name || s.id }; })
+      .sort(function (a, b) { return a.name.toLowerCase() < b.name.toLowerCase() ? -1 : a.name.toLowerCase() > b.name.toLowerCase() ? 1 : (a.id < b.id ? -1 : 1); });
+  }
+  function publishLoginList() {
+    if (!ME || ME.role !== 'md') return Promise.resolve(false);
+    var list = loginListFromStaff();
+    return LOGIN_DOC().get().then(function (s) {
+      var cur = s.exists && Array.isArray(s.data().list) ? s.data().list : null;
+      if (cur && JSON.stringify(cur) === JSON.stringify(list)) return false;
+      return LOGIN_DOC().set({ list: list, updatedAt: FV.serverTimestamp() }).then(function () { return true; });
+    }).catch(function (e) { console.warn('[MD] login list not published (check Firestore rule for /public):', e && e.code || e); return false; });
+  }
+  function loginList() {
+    function norm(s) {
+      var l = s && s.exists && Array.isArray(s.data().list) ? s.data().list : [];
+      return l.filter(function (x) { return x && x.id; }).map(function (x) { return { id: str(x.id).toLowerCase(), name: str(x.name) || str(x.id) }; });
+    }
+    var srv = LOGIN_DOC().get({ source: 'server' }).then(norm);
+    var timeout = new Promise(function (_, rej) { setTimeout(function () { rej(E('timeout')); }, 7000); });
+    return Promise.race([srv, timeout]).catch(function () {
+      return LOGIN_DOC().get({ source: 'cache' }).then(norm);
+    });
+  }
+
+  /* ---------------------------- delete staff --------------------------- */
+  function deleteStaff(b) {
+    if (!ME || ME.role !== 'md') return Promise.reject(E('Permission denied'));
+    var id = str(b.id).toLowerCase();
+    var s = staffMap()[id];
+    if (!s) return Promise.reject(E('Staff nahi mila: ' + id));
+    if (id === ME.id) return Promise.reject(E('Aap khud ka account delete nahi kar sakte'));
+    if (s.role === 'md' && !STAFF.some(function (x) { return x.id !== id && x.role === 'md' && x.active; }))
+      return Promise.reject(E('Kam se kam ek active MD hona zaroori hai'));
+    // fresh check from server: active tasks / open requests assigned to this staff
+    return Promise.all([
+      db.collection('tasks').where('doer', '==', id).get(),
+      db.collection('requests').where('allotTo', '==', id).get()
+    ]).then(function (r) {
+      var activeTasks = r[0].docs.map(function (d) { return normTask(Object.assign({ id: d.id }, d.data())); }).filter(function (t) { return t.active; });
+      var openReq = r[1].docs.map(function (d) { return normReq(d.data()); }).filter(function (q) { return ['allotted', 'redo', 'done'].indexOf(q.code) >= 0; });
+      if (activeTasks.length) throw E(s.name + ' ke paas ' + activeTasks.length + ' active task hain (' + activeTasks.slice(0, 5).map(function (t) { return t.id; }).join(', ') + (activeTasks.length > 5 ? '…' : '') + '). Pehle Task Master me ye task dusre staff ko assign karein ya inactive karein.');
+      if (openReq.length) throw E(s.name + ' ko ' + openReq.length + ' open request allot hain (' + openReq.slice(0, 5).map(function (q) { return q.id; }).join(', ') + '). Pehle inhe dusre staff ko allot karein ya close/cancel karein.');
+      return db.collection('staff').doc(id).delete();
+    }).then(function () {
+      STAFF = STAFF.filter(function (x) { return x.id !== id; });
+      publishLoginList();
+      return { ok: true, id: id };
+    });
   }
   function changePassword(b) {
     var u = auth.currentUser;
@@ -660,6 +721,7 @@
         TASKS.forEach(function (t) { if (t.place) places[t.place] = 1; });
         STAFF.forEach(function (s) { if (s.place && s.place !== 'Both') places[s.place] = 1; });
         startLive();
+        publishLoginList();
         return { ok: true, today: T, now: nowIso(), me: ME, staff: isBoss() ? STAFF : STAFF.filter(function (s) { return s.active; }),
           places: Object.keys(places).sort(), tasks: TASKS.slice(), agenda: r[0], attendance: r[1], requests: r[2], reviewQueue: r[3] };
       });
@@ -682,6 +744,7 @@
     saveTask: function (b) { return saveTask(b.task); },
     tasks: function () { return loadTasks().then(function () { return { ok: true, items: TASKS.slice() }; }); },
     saveStaff: function (b) { return saveStaff(b.staff); },
+    deleteStaff: deleteStaff,
     changePassword: changePassword,
     report: function (b) { return report(b.from, b.to); },
     missed: function (b) { return missed(b.from, b.to); },
@@ -709,6 +772,7 @@
       return new Promise(function (res) { var u = auth.onAuthStateChanged(function (user) { u(); res(!!user); }); });
     },
     logout: function () { stopLive(); ME = null; return auth.signOut(); },
+    loginList: function () { return loginList(); },
     onChange: function (f) { subs.push(f); },
     _logic: { occurrence: occurrence, isLate: isLate, today: today, dAdd: dAdd }
   };
