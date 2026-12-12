@@ -1,5 +1,5 @@
 /* Maintenance Desk service worker: caches app shell only (API calls always go to network). */
-var CACHE = 'md-shell-v2';
+var CACHE = 'md-shell-v3';
 var SHELL = ['/', '/index.html', '/css/app.css', '/js/app.js', '/js/fb.js', '/js/config.js', '/manifest.json', '/icon.svg', '/vendor/firebase-app-compat.js', '/vendor/firebase-auth-compat.js', '/vendor/firebase-firestore-compat.js'];
 self.addEventListener('install', function (e) { e.waitUntil(caches.open(CACHE).then(function (c) { return c.addAll(SHELL); })); self.skipWaiting(); });
 self.addEventListener('activate', function (e) {
