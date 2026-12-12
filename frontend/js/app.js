@@ -1,4 +1,6 @@
-/* Maintenance Desk — frontend (no build step). RMA FINANCE PRIVATE LIMITED */
+/* Maintenance Desk — frontend (no build step). RMA FINANCE PRIVATE LIMITED
+ * Full UI/UX upgrade. All logic, API contracts and data shapes unchanged.
+ */
 (function () {
   'use strict';
 
@@ -24,7 +26,7 @@
     what: ['What needs to be done?', 'क्या काम / समस्या है?'], place: ['Place', 'जगह'], priority: ['Priority', 'ज़रूरी'], details: ['Details', 'विवरण'],
     photoOpt: ['Photo (optional)', 'फोटो (वैकल्पिक)'], save: ['Save', 'सेव करें'], markDone: ['Mark done', 'काम पूरा'], cancel: ['Cancel', 'रद्द करें'],
     approve: ['Approve', 'मंज़ूर'], sendBack: ['Send back (Redo)', 'दोबारा भेजें'], allot: ['Allot', 'सौंपें'], refresh: ['Refresh', 'रीफ़्रेश'],
-    progress: ['Today\'s progress', 'आज की प्रगति'], password: ['Change password', 'पासवर्ड बदलें'], lang: ['हिं', 'EN'],
+    progress: ["Today's progress", 'आज की प्रगति'], password: ['Change password', 'पासवर्ड बदलें'], lang: ['हिं', 'EN'],
     supRemark: ['Supervisor remark', 'सुपरवाइज़र की टिप्पणी'], stepPending: ['Pending', 'बाकी'], naReason: ['Reason for N/A', 'लागू नहीं का कारण'],
     reasonNotDone: ['Why could it not be done?', 'काम क्यों नहीं हुआ?'], submitted: ['Submitted — waiting for check', 'जमा हो गया — जाँच बाकी'],
     approved: ['Approved', 'मंज़ूर हो गया']
@@ -43,6 +45,9 @@
   function $(s, r) { return (r || document).querySelector(s); }
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
   function staffName(id) { var s = S.staff.filter(function (x) { return x.id === id; })[0]; return s ? s.name : (id || ''); }
+  function initialsOf(name) { var p = String(name || '?').trim().split(/\s+/); return ((p[0] || '?').charAt(0) + (p[1] || '').charAt(0)).toUpperCase(); }
+  function avatarColor(id) { var cols = ['#0fb5a6','#1f63c9','#7c3aed','#d99a1f','#128a4b','#d12d3f','#0f766e','#9333ea']; var h = 0; for (var i = 0; i < (id || '').length; i++) h = (h * 31 + id.charCodeAt(i)) >>> 0; return cols[h % cols.length]; }
+  function avatar(name, id, size) { size = size || 34; return '<span class="av" style="width:' + size + 'px;height:' + size + 'px;font-size:' + Math.round(size * 0.4) + 'px;background:linear-gradient(135deg,' + avatarColor(id || name) + ',rgba(15,33,71,.55))">' + esc(initialsOf(name)) + '</span>'; }
   function isBoss() { return S.me && (S.me.role === 'md' || S.me.role === 'supervisor'); }
   function isMd() { return S.me && S.me.role === 'md'; }
   function taskTitle(task) { if (!task) return ''; return S.lang === 'hi' && task.hi ? task.hi : task.en; }
@@ -324,7 +329,7 @@
     }).join('');
     $('#app').innerHTML =
       '<div class="shell"><aside class="side"><div class="brand"><div class="brand-logo">MD</div><div><b>' + esc(CFG.APP_NAME || 'Maintenance Desk') + '</b><small>' + esc(CFG.ORG_NAME || '') + '</small></div></div>' +
-      '<nav class="nav">' + nav + '</nav><div class="side-foot">' + esc(S.me.name) + '<br><span style="opacity:.7">' + esc(S.me.job || S.me.role) + '</span></div></aside>' +
+      '<nav class="nav">' + nav + '</nav><div class="side-foot">' + avatar(S.me.name, S.me.id, 34) + '<div class="info"><b>' + esc(S.me.name) + '</b><span>' + esc(S.me.job || S.me.role) + '</span></div></div></aside>' +
       '<div class="main"><header class="top"><h2>' + cur[1] + ' ' + esc(cur[2]) + '</h2>' +
       '<div class="who"><b>' + esc(S.me.name) + '</b>' + esc(S.me.role.toUpperCase()) + '</div>' +
       '<button class="iconbtn lang" data-lang title="Language">' + t('lang') + '</button>' +
@@ -396,8 +401,8 @@
     var att = S.attendance.filter(function (a) { return a.staffId === S.me.id; })[0];
     el.innerHTML =
       '<div class="card"><div class="hero-prog"><div class="ring" style="--p:' + c.pct + '"><span>' + c.pct + '%</span></div>' +
-      '<div style="flex:1"><div style="font-weight:700;font-size:16px">' + t('progress') + '</div><div class="muted small">' + dayName(S.today) + ', ' + fmtDate(S.today) + '</div>' +
-      '<div class="meta" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px"><span class="pill p-ok">' + c.ok + ' ' + t('ok') + '</span><span class="pill p-done">' + c.done + ' ' + t('done') + '</span><span class="pill p-pending">' + (c.pending + c.part + c.redo) + ' ' + t('pending') + '</span>' + (c.overdue ? '<span class="pill p-overdue">' + c.overdue + ' ' + t('overdue') + '</span>' : '') + '</div></div></div>' +
+      '<div style="flex:1"><div style="font-weight:700;font-size:17px">' + t('progress') + '</div><div class="muted small">' + dayName(S.today) + ', ' + fmtDate(S.today) + '</div>' +
+      '<div class="meta" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px"><span class="pill p-ok">' + c.ok + ' ' + t('ok') + '</span><span class="pill p-done">' + c.done + ' ' + t('done') + '</span><span class="pill p-pending">' + (c.pending + c.part + c.redo) + ' ' + t('pending') + '</span>' + (c.overdue ? '<span class="pill p-overdue">' + c.overdue + ' ' + t('overdue') + '</span>' : '') + '</div></div></div>' +
       (!att || !att.inAt ? '<button class="btn navy block" style="margin-top:14px" data-nav="attendance">🕘 ' + t('checkIn') + '</button>' : '') +
       '</div>' + agendaList(S.agenda, false);
     el.onclick = onOpenTask;
@@ -586,7 +591,7 @@
     if (l.steps) Object.keys(l.steps).sort(function (a, b) { return a - b; }).forEach(function (k) { if (l.steps[k].ph) photos.push(l.steps[k].ph); });
     if (l.photo && photos.indexOf(l.photo) < 0) photos.push(l.photo);
     var na = l.steps ? Object.keys(l.steps).filter(function (k) { return l.steps[k].na; }).length : 0;
-    return '<div class="card" data-rvopen="' + esc(l.entryId) + '" style="cursor:pointer"><div style="display:flex;gap:8px;align-items:flex-start"><div style="flex:1"><div style="font-weight:600">' + esc(taskTitle(task)) + '</div>' +
+    return '<div class="card" data-rvopen="' + esc(l.entryId) + '" style="cursor:pointer"><div style="display:flex;gap:9px;align-items:flex-start"><div style="flex:1"><div style="font-weight:600">' + esc(taskTitle(task)) + '</div>' +
       '<div class="small muted" style="margin-top:3px">👤 ' + esc(staffName(l.doneBy)) + ' · ' + esc(task.place) + ' · Due ' + fmtDate(l.due) + '</div>' +
       '<div class="small muted">Submitted ' + fmtDT(l.submittedAt) + (l.late ? ' · <b style="color:var(--warn)">Late</b>' : '') + '</div></div>' + pill(l.code) + '</div>' +
       (photos.length ? '<div class="thumbs" style="margin-top:10px">' + photos.map(function (p) { return photoImg(p); }).join('') + '</div>' : '') +
@@ -1022,7 +1027,7 @@
 
   /* ---------------------------- PROFILE ----------------------------- */
   function vProfile(el) {
-    el.innerHTML = '<div class="card"><div class="brand"><div class="brand-logo">' + esc(S.me.name.charAt(0)) + '</div><div><h1 style="font-size:18px">' + esc(S.me.name) + '</h1><small>' + esc(S.me.job) + ' · ' + esc(S.me.role) + ' · ' + esc(S.me.place) + '</small></div></div>' +
+    el.innerHTML = '<div class="card"><div class="brand"><div class="brand-logo" style="background:linear-gradient(135deg,' + avatarColor(S.me.id) + ',rgba(15,33,71,.6))">' + esc(S.me.name.charAt(0)) + '</div><div><h1 style="font-size:19px">' + esc(S.me.name) + '</h1><small>' + esc(S.me.job) + ' · ' + esc(S.me.role) + ' · ' + esc(S.me.place) + '</small></div></div>' +
       '<div class="kv" style="margin-top:12px"><span>Staff ID</span><span>' + esc(S.me.id) + '</span><span>Language</span><span><button class="btn sm ghost" data-lang>' + (S.lang === 'hi' ? 'English' : 'हिंदी') + '</button></span></div></div>' +
       '<div class="card"><h3>🔑 ' + t('password') + '</h3><label class="f">Old password</label><input class="inp" type="password" id="pw-old"><label class="f">New password</label><input class="inp" type="password" id="pw-new"><button class="btn primary" style="margin-top:12px" id="pw-save">' + t('save') + '</button></div>' +
       '<div class="card"><button class="btn bad block" data-logout>⎋ ' + t('logout') + '</button>' +
