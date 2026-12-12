@@ -1,0 +1,14 @@
+Maintenance Desk — Firestore Rules me ye ADD karein (purane rules same rahenge)
+Firebase Console → Firestore Database → Rules → `match /databases/{database}/documents {` ke andar paste karke Publish karein.
+
+  // Login screen ka staff-name dropdown (sirf ID + Name, active staff)
+  match /public/staffList {
+    allow read: if true;
+    allow write: if request.auth != null
+      && get(/databases/$(database)/documents/staff/$(request.auth.token.email.split('@')[0])).data.role == 'md';
+  }
+
+Staff delete ke liye: aapke `match /staff/{id}` rule me MD ko `delete` permission honi chahiye.
+Agar wahan `allow write: if <md check>` hai to delete already allowed hai — kuch nahi karna.
+Agar sirf `allow create, update` likha hai to usme `delete` bhi jodein, jaise:
+    allow create, update, delete: if <wahi md check>;
