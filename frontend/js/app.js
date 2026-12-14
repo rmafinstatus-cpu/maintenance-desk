@@ -158,6 +158,22 @@
     if (!id) return '';
     return '<img class="thumb ' + (cls || '') + '" loading="lazy" data-photo="' + esc(id) + '" src="https://drive.google.com/thumbnail?id=' + encodeURIComponent(id) + '&sz=w800" alt="photo">';
   }
+  // Worker laga ho to: photo pehle phone cache / Cloudflare cache se (naya selfie upload ke time se wahan hota hai).
+  // Cache me na mile to Drive thumbnail chalta rehta hai — purana flow same.
+  (function () {
+    if (!window.MDAPI || !window.MDAPI.photoWorker || !window.MDAPI.photoWorker()) return;
+    function probe(el) {
+      var id = el.dataset.photo; if (!id || el.dataset.fb) return;
+      var p = photoCache[id] || window.MDAPI.call('photo', { id: id, cacheOnly: true }).then(function (j) { return j && j.dataUrl || null; }, function () { return null; });
+      p.then(function (u) { if (u && !el.dataset.fb) { photoCache[id] = photoCache[id] || Promise.resolve(u); el.dataset.fb = '1'; el.src = u; } });
+    }
+    var io = 'IntersectionObserver' in window ? new IntersectionObserver(function (es) {
+      es.forEach(function (e) { if (e.isIntersecting) { io.unobserve(e.target); probe(e.target); } });
+    }, { rootMargin: '200px' }) : null;
+    new MutationObserver(function () {
+      document.querySelectorAll('img[data-photo]:not([data-pr])').forEach(function (el) { el.dataset.pr = '1'; if (io) io.observe(el); else probe(el); });
+    }).observe(document.body, { childList: true, subtree: true });
+  })();
   // fallback: if Drive thumbnail is blocked, fetch via API
   document.addEventListener('error', function (e) {
     var el = e.target;
@@ -1060,6 +1076,16 @@
   var liveT = null;
   function canRedraw() { return S.me && !$('#modal-root').innerHTML && !document.querySelector('.img-view-wrap') && busyN === 0; }
   window.MDAPI.onChange(function (kind, payload) {
+    if (kind === 'attendance') {   // live attendance (alag rakha — doosre live updates ka timer na kate)
+      S.dashAtt = payload.items; S.dashAttDate = payload.date;
+      if (S.attItemsDate === payload.date || S.attDate === payload.date || !S.attDate) { S.attItems = payload.items; S.attItemsDate = payload.date; }
+      (payload.news || []).forEach(function (n) {
+        if (!S.me || n.att.staffId === S.me.id) return;
+        toast('✔ ' + staffName(n.att.staffId) + (n.type === 'in' ? ' ne check-in kiya · ' + fmtTime(n.att.inAt) : ' ne check-out kiya · ' + fmtTime(n.att.outAt)), 'ok');
+      });
+      if (canRedraw() && ['dashboard', 'attendance'].indexOf(S.view) >= 0) render();
+      return;
+    }
     if (kind === 'review') { S.reviewQueue = payload; }
     if (kind === 'requests') { S.requests = payload; }
     clearTimeout(liveT);

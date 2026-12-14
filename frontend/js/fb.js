@@ -213,6 +213,47 @@
         return j;
       });
   }
+  // Photo dekhna: 1) phone/browser ka apna cache (turant)  2) Worker (Cloudflare cache) ya Apps Script
+  // Worker image bhejta hai, Apps Script JSON — dono chalte hain, isliye PHOTO_API_URL kuch bhi ho app nahi tootega.
+  var PHOTO_CACHE = 'md-photos-v1';
+  function blobToDataUrl(b) {
+    return new Promise(function (res, rej) { var fr = new FileReader(); fr.onload = function () { res(fr.result); }; fr.onerror = rej; fr.readAsDataURL(b); });
+  }
+  function photoWorker() { var u = str(CFG.PHOTO_API_URL); return !!u && !/script\.google(usercontent)?\.com/.test(u); }
+  function getPhoto(id, opts) {
+    opts = opts || {};
+    id = str(id);
+    if (!/^[A-Za-z0-9_-]{10,}$/.test(id)) return Promise.reject(E('Photo ID galat hai'));
+    var key = location.origin + '/__md_photo/' + id, store = null;
+    var open = (window.caches && caches.open) ? caches.open(PHOTO_CACHE).catch(function () { return null; }) : Promise.resolve(null);
+    return open.then(function (c) {
+      store = c;
+      return c ? c.match(key).catch(function () { return null; }) : null;
+    }).then(function (hit) {
+      if (hit) return hit.blob();
+      if (opts.cacheOnly && !photoWorker()) return null;   // Apps Script par "sirf cache" check nahi hota
+      var url = CFG.PHOTO_API_URL;
+      if (!url) throw E('PHOTO_API_URL (Apps Script) config.js me set nahi hai');
+      return auth.currentUser.getIdToken().then(function (tok) {
+        return fetch(url, { method: 'POST', redirect: 'follow', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({ action: 'photo', id: id, idToken: tok, cacheOnly: !!opts.cacheOnly }) });
+      }).then(function (r) {
+        var ct = r.headers.get('content-type') || '';
+        if (ct.indexOf('image/') === 0) { if (!r.ok) throw E('Photo server error ' + r.status); return r.blob(); }
+        return r.text().then(function (t) {
+          var j; try { j = JSON.parse(t); } catch (e) { throw E('Photo server ne galat jawab diya'); }
+          if (j.miss) return null;                             // Worker cache me nahi (cacheOnly)
+          if (!j.ok || !j.dataUrl) throw E(j.error || 'Photo nahi mili');
+          return fetch(j.dataUrl).then(function (x) { return x.blob(); });
+        });
+      }).then(function (b) {
+        if (!b) return null;
+        if (store) store.put(key, new Response(b, { headers: { 'Content-Type': b.type || 'image/jpeg' } })).catch(function () {});
+        return b;
+      });
+    }).then(function (b) { return b ? blobToDataUrl(b) : null; }).then(function (u) { return { ok: true, dataUrl: u }; });
+  }
+
   function uploadPhoto(dataUrl, name) { return gas('upload', { photo: dataUrl, name: name }).then(function (j) { return j.id; }); }
 
   /* --------------------------- work actions --------------------------- */
@@ -741,6 +782,22 @@
         emit('review', q);
       }, function () {}));
     }
+    // Live attendance (MD / Supervisor): check-in / check-out hote hi screen update + toast
+    if (isBoss()) {
+      var prevAtt = null;
+      listeners.push(db.collection('attendance').where('date', '==', T).onSnapshot(function (r) {
+        if (!prevAtt && r.metadata.fromCache) return;          // pehla server snapshot hi base banega
+        var items = r.docs.map(function (d) { return normAtt(d.data()); }), news = [];
+        if (prevAtt) items.forEach(function (a) {
+          var p = prevAtt[a.entryId];
+          if (a.inAt && !(p && p.inAt)) news.push({ type: 'in', att: a });
+          else if (a.outAt && !(p && p.outAt)) news.push({ type: 'out', att: a });
+        });
+        var first = !prevAtt;
+        prevAtt = {}; items.forEach(function (a) { prevAtt[a.entryId] = a; });
+        if (!first) emit('attendance', { date: T, items: items, news: news });
+      }, function () {}));
+    }
     var qs = requestsQueryList(), latest = qs.map(function () { return null; }), seen = qs.map(function () { return false; });
     qs.forEach(function (q, i) {
       listeners.push(q.onSnapshot(function (r) {
@@ -799,7 +856,7 @@
     changePassword: changePassword,
     report: function (b) { return report(b.from, b.to); },
     missed: function (b) { return missed(b.from, b.to); },
-    photo: function (b) { return gas('photo', { id: b.id }); },
+    photo: function (b) { return getPhoto(b.id, { cacheOnly: !!b.cacheOnly }); },
     history: history
   };
 
@@ -825,6 +882,7 @@
     logout: function () { stopLive(); ME = null; return auth.signOut(); },
     loginList: function () { return loginList(); },
     onChange: function (f) { subs.push(f); },
+    photoWorker: photoWorker,
     _logic: { occurrence: occurrence, isLate: isLate, today: today, dAdd: dAdd }
   };
 })();
