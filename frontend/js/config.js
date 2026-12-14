@@ -15,7 +15,7 @@ window.MD_CONFIG = {
     appId: "1:970715258255:web:283c09bce036765fca7ffa",
     measurementId: "G-85CW8FKXYD"
   },
-  PHOTO_API_URL: 'https://script.google.com/macros/s/AKfycbwNhabfO8RJK6i41ZmaIxVB8Ky76Z5T-798aCRxI6RJv3EA339hEBbQnQaEv5_zWHfjjA/exec',
+  PHOTO_API_URL: 'https://maintenance-desk-api.rmafinstatus.workers.dev',
   EMAIL_DOMAIN: 'maintenance-desk.app',   // Code.gs me bhi same rakhein
   ORG_NAME: 'RMA FINANCE PRIVATE LIMITED',
   APP_NAME: 'Maintenance Desk'
