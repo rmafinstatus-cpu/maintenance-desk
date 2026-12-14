@@ -486,18 +486,49 @@
     var fin = str(t.finishBy || '18:00').slice(0, 5); if (!/^\d{2}:\d{2}$/.test(fin)) return Promise.reject(E('Finish by time galat hai (HH:MM)'));
     var steps = (t.steps || []).map(function (x) { return { en: str(x.en), hi: str(x.hi) }; }).filter(function (x) { return x.en || x.hi; });
     var id = str(t.id);
-    if (!id) {
-      var prefix = (str(t.place).charAt(0) || 't').toLowerCase().replace(/[^a-z]/, 't');
-      var ids = {}; TASKS.forEach(function (x) { ids[x.id] = 1; });
-      var n = 1; while (ids[prefix + n]) n++;
-      id = prefix + n;
-    }
+    var sm0 = staffMap()[doer], oldT = id ? TASKS.filter(function (x) { return x.id === id; })[0] : null;
+    if (sm0 && sm0.active === false && (!oldT || oldT.doer !== doer)) return Promise.reject(E('Ye staff inactive hai, isko naya task assign nahi kar sakte: ' + doer));
     var doc = { id: id, en: en, hi: str(t.hi), place: str(t.place), doer: doer, freq: freq, first: first, finishBy: fin, steps: steps,
       skipSunday: !!t.skipSunday, active: t.active !== false, photoReq: t.photoReq !== false };
-    return db.collection('tasks').doc(id).set(Object.assign({}, doc, { updatedAt: FV.serverTimestamp() })).then(function () {
+    var write;
+    if (id) {
+      write = db.collection('tasks').doc(id).set(Object.assign({}, doc, { updatedAt: FV.serverTimestamp() }));
+    } else {
+      // Naya task: ID transaction ke andar server par check hoti hai — do device ek saath save karein to bhi overwrite nahi hoga
+      var prefix = (str(t.place).charAt(0) || 't').toLowerCase().replace(/[^a-z]/, 't');
+      var ids = {}; TASKS.forEach(function (x) { ids[x.id] = 1; });
+      var n0 = 1; while (ids[prefix + n0]) n0++;
+      write = db.runTransaction(function (tx) {
+        function tryN(n, guard) {
+          if (guard > 200) throw E('Nayi Task ID nahi ban payi, dobara try karein');
+          var ref = db.collection('tasks').doc(prefix + n);
+          return tx.get(ref).then(function (snap) {
+            if (snap.exists || ids[prefix + n]) return tryN(n + 1, guard + 1);
+            doc.id = prefix + n;
+            tx.set(ref, Object.assign({}, doc, { updatedAt: FV.serverTimestamp() }));
+          });
+        }
+        return tryN(n0, 0);
+      }).then(function () { id = doc.id; });
+    }
+    return write.then(function () {
       var i = TASKS.findIndex(function (x) { return x.id === id; });
       if (i >= 0) TASKS[i] = normTask(doc); else TASKS.push(normTask(doc));
-      return { ok: true, id: id };
+      if (!oldT || oldT.doer === doer) return { ok: true, id: id };
+      return moveOpenLogs(id, doer).then(function (n) { return { ok: true, id: id, movedLogs: n }; },
+        function (e) { console.warn('[MD] open entries not moved:', e && (e.code || e.message) || e); return { ok: true, id: id, movedLogs: 0, moveError: true }; });
+    });
+  }
+
+  // Task reassign: adhuri entries (pending / in progress / redo) naye doer ko; submitted / approved / not-done purane doer ke naam rehti hain
+  function moveOpenLogs(taskId, newDoer) {
+    return db.collection('logs').where('taskId', '==', taskId).get().then(function (r) {
+      var open = r.docs.filter(function (d) { var c = str(d.data().code); return (c === '' || c === 'part' || c === 'redo') && str(d.data().doer) !== newDoer; });
+      return Promise.all(chunk(open, 400).map(function (c) {
+        var b = db.batch();
+        c.forEach(function (d) { b.update(d.ref, { doer: newDoer, updatedAt: FV.serverTimestamp() }); });
+        return b.commit();
+      })).then(function () { return open.length; });
     });
   }
 
@@ -524,10 +555,14 @@
     var doc = { id: id, name: name, job: str(s.job), role: role, place: str(s.place), phone: str(s.phone), active: s.active !== false };
     var p = Promise.resolve();
     if (!existing) {
-      p = createAuthUser(id, pw).catch(function (e) {
-        if (e && e.code === 'auth/email-already-in-use') return gas('setPassword', { staffId: id, password: pw });
-        throw e;
+      // server se fresh check: dusre device/tab se same ID pehle ban chuki ho to purane staff ka password overwrite na ho
+      p = db.collection('staff').doc(id).get({ source: 'server' }).then(function (snap) {
+        if (snap.exists) throw E('Ye Staff ID (' + id + ') pehle se hai — page refresh karke dekhein');
       });
+      p = p.then(function () { return createAuthUser(id, pw).catch(function (e) {
+        if (e && e.code === 'auth/email-already-in-use') return gas('setPassword', { staffId: id, password: pw });   // pehle delete hua staff dobara add
+        throw e;
+      }); });
     } else if (pw) {
       p = gas('setPassword', { staffId: id, password: pw });
     }

@@ -781,7 +781,7 @@
       (mineToDo ? '<span class="pill p-overdue">Your action</span>' : '') + '</div></div></div>';
   }
   function placeOptions(sel) { return '<option value="">—</option>' + S.places.map(function (p) { return '<option ' + (p === sel ? 'selected' : '') + '>' + esc(p) + '</option>'; }).join(''); }
-  function staffOptions(sel, onlyActive) { return '<option value="">— select —</option>' + S.staff.filter(function (s) { return !onlyActive || s.active; }).map(function (s) { return '<option value="' + esc(s.id) + '" ' + (s.id === sel ? 'selected' : '') + '>' + esc(s.name) + ' (' + esc(s.id) + ')</option>'; }).join(''); }
+  function staffOptions(sel, onlyActive) { return '<option value="">— select —</option>' + S.staff.filter(function (s) { return !onlyActive || s.active || (sel && s.id === sel); }).map(function (s) { return '<option value="' + esc(s.id) + '" ' + (s.id === sel ? 'selected' : '') + '>' + esc(s.name) + ' (' + esc(s.id) + ')</option>'; }).join(''); }
 
   function newRequest() {
     var photo = null;
@@ -938,7 +938,7 @@
     var body = '<label class="f">Task (English) *</label><input class="inp" id="te-en" value="' + esc(tk.en) + '">' +
       '<label class="f">Task (Hindi)</label><input class="inp" id="te-hi" value="' + esc(tk.hi) + '">' +
       '<div class="row2"><div><label class="f">Place *</label><input class="inp" id="te-place" list="te-places" value="' + esc(tk.place) + '"><datalist id="te-places">' + S.places.map(function (p) { return '<option value="' + esc(p) + '">'; }).join('') + '</datalist></div>' +
-      '<div><label class="f">Doer *</label><select class="inp" id="te-doer">' + staffOptions(tk.doer, false) + '</select></div></div>' +
+      '<div><label class="f">Doer *</label><select class="inp" id="te-doer">' + staffOptions(tk.doer, true) + '</select></div></div>' +
       '<div class="row3"><div><label class="f">Frequency *</label><select class="inp" id="te-freq">' + ['daily', 'weekly', 'fortnightly', 'monthly', 'quarterly', 'halfyearly', 'yearly'].map(function (f) { return '<option value="' + f + '" ' + (f === tk.freq ? 'selected' : '') + '>' + freqLabel(f) + '</option>'; }).join('') + '</select></div>' +
       '<div><label class="f">First due date *</label><input type="date" class="inp" id="te-first" value="' + esc(tk.first) + '"></div>' +
       '<div><label class="f">Finish by *</label><input type="time" class="inp" id="te-fin" value="' + esc(tk.finishBy) + '"></div></div>' +
@@ -961,7 +961,11 @@
           first: $('#te-first').value, finishBy: $('#te-fin').value, skipSunday: $('#te-sun').checked, active: $('#te-act').checked, photoReq: $('#te-ph').checked,
           steps: tk.steps.filter(function (s) { return (s.en || '').trim() || (s.hi || '').trim(); }) };
         if (!d.en || !d.place || !d.doer || !d.first || !d.finishBy) { toast('Fill all * fields', 'err'); return; }
-        api('saveTask', { task: d }, { busyText: 'Saving…' }).then(function () { closeModal(); toast('✔ Task saved', 'ok'); return api('tasks', {}, { silent: true }); })
+        if (isNew) {
+          var dup = S.tasks.filter(function (x) { return x.active && x.doer === d.doer && x.en.trim().toLowerCase() === d.en.toLowerCase() && (x.place || '').trim().toLowerCase() === d.place.toLowerCase(); });
+          if (dup.length && !confirm('Ye task (' + d.en + ') isi doer aur place ke liye pehle se hai: ' + dup.map(function (x) { return x.id; }).join(', ') + '\nPhir bhi naya task banayein?')) return;
+        }
+        api('saveTask', { task: d }, { busyText: 'Saving…' }).then(function (r) { closeModal(); toast(r && r.moveError ? '✔ Task saved — lekin adhuri entries naye doer ko shift nahi hui (Firestore rules check karein)' : '✔ Task saved' + (r && r.movedLogs ? ' · ' + r.movedLogs + ' adhuri entry naye doer ko shift' : ''), r && r.moveError ? 'err' : 'ok'); return api('tasks', {}, { silent: true }); })
           .then(function (j) { S.tasks = j.items; if (S.places.indexOf(d.place) < 0) S.places.push(d.place); S.boardItems = null; S.dashItems = null; render(); }).catch(fail);
       }
     });
@@ -1021,6 +1025,11 @@
     $('#se-save', m).onclick = function () {
       var d = { isNew: isNew, id: $('#se-id').value.trim().toLowerCase(), name: $('#se-name').value.trim(), job: $('#se-job').value.trim(), role: $('#se-role').value, place: $('#se-place').value.trim(), phone: $('#se-phone').value.trim(), password: $('#se-pw').value.trim(), active: $('#se-act').checked };
       if (!d.id || !d.name || (isNew && !d.password)) { toast('Fill all * fields', 'err'); return; }
+      if (isNew) {
+        if (S.staff.some(function (x) { return x.id === d.id; })) { toast('Ye Staff ID pehle se hai: ' + d.id, 'err'); return; }
+        var sameName = S.staff.filter(function (x) { return (x.name || '').trim().toLowerCase() === d.name.toLowerCase(); });
+        if (sameName.length && !confirm('Is naam (' + d.name + ') ka staff pehle se hai: ' + sameName.map(function (x) { return x.id; }).join(', ') + '\nPhir bhi naya staff banayein?')) return;
+      }
       api('saveStaff', { staff: d }, { busyText: 'Saving…' }).then(function () { closeModal(); toast('✔ Staff saved', 'ok'); boot(); }).catch(fail);
     };
   }
