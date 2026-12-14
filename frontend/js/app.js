@@ -963,7 +963,8 @@
       '<label class="check"><input type="checkbox" id="te-act" ' + (tk.active ? 'checked' : '') + '> Active</label>' +
       '<div class="section-h">☑ Checklist steps <span class="sp" style="flex:1"></span><button class="btn sm" id="te-add">＋ Step</button></div><div id="te-steps">' + stepsHtml() + '</div>' +
       '<div class="note info small">Weekly/fortnightly repeat on the same weekday as first due date; monthly/quarterly/half-yearly/yearly on the same date. Pending periodic tasks carry forward as overdue until done.</div>';
-    var m = modal(isNew ? '＋ New task' : 'Edit task · ' + esc(tk.id), body, '<button class="btn" data-close>Cancel</button><button class="btn primary" id="te-save">Save</button>', { wide: true });
+    var m = modal(isNew ? '＋ New task' : 'Edit task · ' + esc(tk.id), body, (!isNew && isMd() ? '<button class="btn bad" id="te-del" style="margin-right:auto">🗑 Delete</button>' : '') + '<button class="btn" data-close>Cancel</button><button class="btn primary" id="te-save">Save</button>', { wide: true });
+    var tdel = $('#te-del', m); if (tdel) tdel.onclick = function () { confirmDeleteTask(tk); };
     function syncSteps() { m.querySelectorAll('[data-se]').forEach(function (inp) { tk.steps[+inp.dataset.i][inp.dataset.se] = inp.value; }); }
     function redrawSteps() { $('#te-steps', m).innerHTML = stepsHtml(); }
     m.addEventListener('click', function (e) {
@@ -985,6 +986,30 @@
           .then(function (j) { S.tasks = j.items; if (S.places.indexOf(d.place) < 0) S.places.push(d.place); S.boardItems = null; S.dashItems = null; render(); }).catch(fail);
       }
     });
+  }
+
+  function confirmDeleteTask(tk) {
+    if (!tk || !tk.id || !isMd()) return;
+    var m = modal('🗑 Delete task',
+      '<p>Kya aap task <b>' + esc(tk.id) + '</b> — ' + esc(tk.en) + ' (' + esc(staffName(tk.doer)) + ') ko permanently delete karna chahte hain?</p>' +
+      '<div class="note info">• Task list, Task Board aur doer ki list se hat jayega.<br>• Purani history (logs / photos) safe rahegi.<br>• Ye Task ID kisi naye task ko dobara nahi milegi.<br>• Sirf kuch time ke liye band karna ho to <b>Edit → Active</b> untick karein.</div>' +
+      '<label class="f">Confirm karne ke liye Task ID <b>' + esc(tk.id) + '</b> type karein</label><input class="inp" id="td-confirm" autocomplete="off" autocapitalize="none">',
+      '<button class="btn" data-close>Cancel</button><button class="btn bad" id="td-go" disabled>🗑 Delete</button>');
+    var inp = $('#td-confirm', m), go = $('#td-go', m);
+    inp.oninput = function () { go.disabled = inp.value.trim() !== tk.id; };
+    inp.focus();
+    go.onclick = function () {
+      if (go.disabled) return;
+      api('deleteTask', { id: tk.id }, { busyText: 'Deleting…' }).then(function () {
+        closeModal(); toast('✔ Task ' + tk.id + ' deleted', 'ok');
+        return api('tasks', {}, { silent: true });
+      }).then(function (j) {
+        if (!j) return;
+        S.tasks = j.items; S.boardItems = null; S.dashItems = null;
+        S.agenda = (S.agenda || []).filter(function (a) { return a.task.id !== tk.id; });
+        render();
+      }).catch(fail);
+    };
   }
 
   /* ----------------------------- STAFF ------------------------------ */

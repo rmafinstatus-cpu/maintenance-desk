@@ -539,17 +539,21 @@
       var prefix = (str(t.place).charAt(0) || 't').toLowerCase().replace(/[^a-z]/, 't');
       var ids = {}; TASKS.forEach(function (x) { ids[x.id] = 1; });
       var n0 = 1; while (ids[prefix + n0]) n0++;
+      var tombRef = db.collection('meta').doc('taskTomb'), tomb = {};
       write = db.runTransaction(function (tx) {
         function tryN(n, guard) {
           if (guard > 200) throw E('Nayi Task ID nahi ban payi, dobara try karein');
           var ref = db.collection('tasks').doc(prefix + n);
           return tx.get(ref).then(function (snap) {
-            if (snap.exists || ids[prefix + n]) return tryN(n + 1, guard + 1);
+            if (snap.exists || ids[prefix + n] || tomb[prefix + n]) return tryN(n + 1, guard + 1);   // delete hue task ki ID dobara nahi
             doc.id = prefix + n;
             tx.set(ref, Object.assign({}, doc, { updatedAt: FV.serverTimestamp() }));
           });
         }
-        return tryN(n0, 0);
+        return tx.get(tombRef).then(function (t) {
+          tomb = {}; ((t.exists && t.data().ids) || []).forEach(function (x) { tomb[x] = 1; });
+          return tryN(n0, 0);
+        });
       }).then(function () { id = doc.id; });
     }
     return write.then(function () {
@@ -558,6 +562,29 @@
       if (!oldT || oldT.doer === doer) return { ok: true, id: id };
       return moveOpenLogs(id, doer).then(function (n) { return { ok: true, id: id, movedLogs: n }; },
         function (e) { console.warn('[MD] open entries not moved:', e && (e.code || e.message) || e); return { ok: true, id: id, movedLogs: 0, moveError: true }; });
+    });
+  }
+
+  /* ----------------------------- delete task ---------------------------- */
+  // Sirf MD. Review ke liye pending (submitted / not-done) entry ho to delete nahi hoga.
+  // Purani history (logs) safe rehti hai. ID "meta/taskTomb" me jati hai taaki naye task ko ye ID dobara na mile.
+  function deleteTask(b) {
+    if (!ME || ME.role !== 'md') return Promise.reject(E('Permission denied — task sirf MD delete kar sakte hain'));
+    var id = str(b.id);
+    if (!id) return Promise.reject(E('Task ID missing'));
+    return db.collection('tasks').doc(id).get({ source: 'server' }).then(function (snap) {
+      if (!snap.exists) throw E('Task nahi mila: ' + id);
+      return db.collection('logs').where('taskId', '==', id).get();
+    }).then(function (r) {
+      var pend = r.docs.map(function (d) { return normLog(d.data()); }).filter(function (l) { return l.code === 'done' || l.code === 'nd'; });
+      if (pend.length) throw E('Is task ki ' + pend.length + ' entry Review me pending hai (' + pend.slice(0, 3).map(function (l) { return l.due; }).join(', ') + (pend.length > 3 ? '…' : '') + '). Pehle Review me Approve / Redo karein, phir delete karein.');
+      var batch = db.batch();
+      batch.delete(db.collection('tasks').doc(id));
+      batch.set(db.collection('meta').doc('taskTomb'), { ids: FV.arrayUnion(id), updatedAt: FV.serverTimestamp() }, { merge: true });
+      return batch.commit();
+    }).then(function () {
+      TASKS = TASKS.filter(function (x) { return x.id !== id; });
+      return { ok: true, id: id };
     });
   }
 
@@ -853,6 +880,7 @@
     tasks: function () { return loadTasks().then(function () { return { ok: true, items: TASKS.slice() }; }); },
     saveStaff: function (b) { return saveStaff(b.staff); },
     deleteStaff: deleteStaff,
+    deleteTask: deleteTask,
     changePassword: changePassword,
     report: function (b) { return report(b.from, b.to); },
     missed: function (b) { return missed(b.from, b.to); },
