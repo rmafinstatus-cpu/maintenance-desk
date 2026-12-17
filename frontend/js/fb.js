@@ -105,12 +105,12 @@
     return {
       entryId: str(d.entryId), due: str(d.due), taskId: str(d.taskId), task: str(d.task), doer: str(d.doer), code: str(d.code),
       doneBy: str(d.doneBy), submittedAt: str(d.submittedAt), photo: str(d.photo), remark: str(d.remark), checkedBy: str(d.checkedBy),
-      checkedAt: str(d.checkedAt), periodic: !!d.periodic, steps: d.steps || {}, doerRemark: str(d.doerRemark), late: !!d.late
+      checkedAt: str(d.checkedAt), periodic: !!d.periodic, steps: d.steps || {}, doerRemark: str(d.doerRemark), late: !!d.late, tech: str(d.tech)
     };
   }
   function newLog(task, due) {
     return { entryId: task.id + '@' + due, due: due, taskId: task.id, task: task.en, doer: task.doer, code: '', doneBy: '', submittedAt: '',
-      photo: '', remark: '', checkedBy: '', checkedAt: '', periodic: task.freq !== 'daily', steps: {}, doerRemark: '', late: false };
+      photo: '', remark: '', checkedBy: '', checkedAt: '', periodic: task.freq !== 'daily', steps: {}, doerRemark: '', late: false, tech: '' };
   }
 
   /* ------------------------------ state ------------------------------- */
@@ -330,6 +330,7 @@
             l.code = 'done';
           }
           l.doneBy = ME.id; l.submittedAt = nowIso(); l.doerRemark = str(b.remark); l.task = task.en; l.doer = task.doer;
+          if (str(b.tech)) l.tech = str(b.tech).slice(0, 80);   // kaun technician aaya (electrician / plumber visit)
           l.late = isLate(task, due, l.submittedAt);
           tx.set(ref, Object.assign({}, l, { updatedAt: FV.serverTimestamp() }));
           return l;

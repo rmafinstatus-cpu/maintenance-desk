@@ -455,6 +455,17 @@
     var steps = task.steps;
     var allStepsDone = steps.every(function (s, i) { return log.steps && log.steps[String(i)]; });
     var finalPhoto = null;
+    var techTask = isTechTask(task), techSel = log.tech && staffById(log.tech) ? log.tech : (log.tech ? '__other' : ''), techOther = log.tech && !staffById(log.tech) ? log.tech : '';
+    if (!techSel && techTask) { var meS = staffById(S.me.id); if (meS && isTechStaff(meS)) techSel = S.me.id; }
+
+    function techHtml() {
+      var opts = S.staff.filter(function (x) { return x.active && isTechStaff(x); });
+      return '<label class="f">🔧 Kaun technician aaya *</label><select class="inp" id="t-tech"><option value="">— chunein —</option>' +
+        opts.map(function (x) { return '<option value="' + esc(x.id) + '"' + (x.id === techSel ? ' selected' : '') + '>' + esc(x.name) + (x.job ? ' · ' + esc(x.job) : '') + '</option>'; }).join('') +
+        '<option value="__other"' + (techSel === '__other' ? ' selected' : '') + '>Bahar ka / doosra technician (naam likhein)</option></select>' +
+        '<input class="inp" id="t-tech-other" placeholder="Naam aur mobile number" value="' + esc(techOther) + '" style="margin-top:6px;' + (techSel === '__other' ? '' : 'display:none') + '">';
+    }
+    function techValue() { return techSel === '__other' ? techOther.trim() : techSel; }
 
     function stepHtml(st, i) {
       var d = log.steps && log.steps[String(i)];
@@ -481,6 +492,7 @@
       if (code === 'done') h += '<div class="note info">' + t('submitted') + ' · ' + fmtDT(log.submittedAt) + '</div>';
       if (code === 'nd') h += '<div class="note bad">' + t('nd') + ': ' + esc(log.doerRemark) + '</div>';
       if (code === 'ok') h += '<div class="note ok">✔ ' + t('approved') + ' · ' + esc(staffName(log.checkedBy)) + ' · ' + fmtDT(log.checkedAt) + '</div>';
+      if (isBoss() && steps.length) h += '<div style="margin:10px 0 2px"><button class="btn sm" data-vendor>👷 Technician ko checklist dikhayein</button></div>';
       if (steps.length) h += '<div class="section-h">☑ ' + t('steps') + '</div><div class="steps">' + steps.map(stepHtml).join('') + '</div>';
       if (!steps.length || log.photo || editable) {
         h += '<div class="section-h">📷 ' + t('finalPhoto') + (steps.length ? ' <span class="small muted" style="text-transform:none">(optional)</span>' : '') + '</div>';
@@ -488,6 +500,8 @@
         h += '<div class="thumbs" style="align-items:center">' + ph + (editable ? '<button class="btn primary" data-final-photo>📷 ' + (ph ? t('retake') : t('takePhoto')) + '</button>' : (ph ? '' : '<span class="muted small">—</span>')) + '</div>';
       }
       if (log.doerRemark && code !== 'nd') h += '<div class="note info"><b>' + t('remark') + ':</b> ' + esc(log.doerRemark) + '</div>';
+      if (log.tech && !editable) h += '<div class="note info"><b>🔧 Technician:</b> ' + esc(techLabel(log.tech)) + '</div>';
+      if (editable && techTask) h += techHtml();
       if (editable) h += '<label class="f">' + t('remark') + '</label><textarea class="inp" id="t-remark" placeholder="…"></textarea>';
       if (isBoss() && code !== '') h += '<div style="margin-top:12px"><button class="btn sm ghost" data-history>🕑 History</button></div><div id="t-hist"></div>';
       return h;
@@ -514,6 +528,10 @@
       editable = (code === '' || code === 'part' || code === 'redo') && (task.doer === S.me.id || isBoss());
       redraw();
     }
+    m.addEventListener('change', function (e) {
+      if (e.target.id === 't-tech') { techSel = e.target.value; var o = $('#t-tech-other', m); if (o) o.style.display = techSel === '__other' ? '' : 'none'; if (techSel === '__other' && o) o.focus(); }
+    });
+    m.addEventListener('input', function (e) { if (e.target.id === 't-tech-other') techOther = e.target.value; });
     m.addEventListener('click', function (e) {
       var b;
       if ((b = e.target.closest('[data-step-photo]'))) {
@@ -534,7 +552,8 @@
         pickImage('environment').then(function (img) { if (img) { finalPhoto = img; redraw(); } });
       } else if (e.target.closest('[data-submit]')) {
         var rem = $('#t-remark') ? $('#t-remark').value.trim() : '';
-        api('submitTask', { taskId: task.id, due: a.due, photo: finalPhoto || undefined, remark: rem }, { busyText: 'Submitting…' })
+        if (techTask && !techValue()) { toast('Kaun technician aaya — chunein / naam likhein', 'err'); var ts = $('#t-tech', m); if (ts) ts.focus(); return; }
+        api('submitTask', { taskId: task.id, due: a.due, photo: finalPhoto || undefined, remark: rem, tech: techTask ? techValue() : '' }, { busyText: 'Submitting…' })
           .then(function (j) { applyLog(j.log); toast('✔ ' + t('done'), 'ok'); closeModal(); render(); refreshQueueSilently(); }).catch(fail);
       } else if (e.target.closest('[data-notdone]')) {
         var r = ($('#t-remark') && $('#t-remark').value.trim()) || prompt(t('reasonNotDone'));
@@ -543,11 +562,83 @@
           .then(function (j) { applyLog(j.log); closeModal(); render(); refreshQueueSilently(); }).catch(fail);
       } else if ((b = e.target.closest('[data-rv]'))) {
         doReview(log.entryId, b.dataset.rv).then(function (j) { if (j) { applyLog(j.log); closeModal(); render(); } });
+      } else if (e.target.closest('[data-vendor]')) {
+        showVendorSheet(task, a.due);
       } else if (e.target.closest('[data-history]')) {
         api('history', { taskId: task.id, limit: 15 }).then(function (j) {
           $('#t-hist').innerHTML = '<div class="tbl-wrap" style="margin-top:8px"><table class="tbl"><tr><th>Due</th><th>Status</th><th>By</th><th>Submitted</th></tr>' +
             j.items.map(function (l) { return '<tr><td>' + fmtDate(l.due) + '</td><td>' + pill(l.code) + '</td><td>' + esc(staffName(l.doneBy)) + '</td><td>' + fmtDT(l.submittedAt) + (l.late ? ' <span class="tag">Late</span>' : '') + '</td></tr>'; }).join('') + '</table></div>';
         }).catch(fail);
+      }
+    });
+  }
+
+  /* ---------- Technician (electrician / plumber) visit: kaun aaya ---------- */
+  var TECH_RE = /electric|plumb|technician|इलेक्ट्रीशियन|प्लंबर/i;
+  function staffById(id) { return S.staff.filter(function (x) { return x.id === id; })[0] || null; }
+  function isTechStaff(x) { return !!x && TECH_RE.test((x.name || '') + ' ' + (x.job || '')); }
+  function isTechTask(task) { return !!task && (TECH_RE.test((task.en || '') + ' ' + (task.hi || '')) || isTechStaff(staffById(task.doer))); }
+  function techLabel(v) { var x = staffById(v); return x ? x.name : v; }
+
+  /* ---------- Technician (electrician / plumber) ko checklist dikhana — sirf dekhne / share ke liye, kuch save nahi hota ---------- */
+  function showVendorSheet(task, due) {
+    var old = document.getElementById('md-vendor'); if (old) old.remove();
+    var lang = S.lang === 'en' ? 'en' : 'hi';
+    var ov = document.createElement('div');
+    ov.id = 'md-vendor';
+    ov.setAttribute('style', 'position:fixed;inset:0;z-index:9999;background:#fff;color:#111;overflow:auto;-webkit-overflow-scrolling:touch');
+    function title(o) { return (lang === 'hi' ? (o.hi || o.en) : (o.en || o.hi)) || ''; }
+    function other(o) { return (lang === 'hi' ? o.en : o.hi) || ''; }
+    function text() {
+      var L = ['🔧 ' + (task.hi || task.en)];
+      if (task.en && task.hi) L.push(task.en);
+      L.push('RMA FINANCE PRIVATE LIMITED · Maintenance Desk', '📍 ' + (task.place || '') + '   📅 ' + fmtDate(due), '');
+      task.steps.forEach(function (st, i) { L.push((i + 1) + '. ' + (st.hi || st.en) + (st.hi && st.en ? ' (' + st.en + ')' : '')); });
+      L.push('', 'Har kaam ke baad Supervisor ko photo ke liye batayein.');
+      return L.join('\n');
+    }
+    function draw() {
+      ov.innerHTML =
+        '<style>#md-vendor .vb{max-width:760px;margin:0 auto;padding:16px 16px 40px;font-family:inherit}' +
+        '#md-vendor .vbar{position:sticky;top:0;background:#fff;display:flex;gap:8px;flex-wrap:wrap;padding:10px 0;border-bottom:1px solid #e3e8ef;z-index:1}' +
+        '#md-vendor .vbtn{border:1px solid #cfd8e3;background:#f6f8fb;border-radius:10px;padding:9px 14px;font-size:15px;cursor:pointer}' +
+        '#md-vendor .vbtn.pri{background:#1f3a5f;color:#fff;border-color:#1f3a5f}' +
+        '#md-vendor h2{font-size:24px;line-height:1.3;margin:16px 0 4px}#md-vendor .sub{color:#555;font-size:15px;margin-bottom:6px}' +
+        '#md-vendor .meta{color:#333;font-size:15px;margin:8px 0 14px}' +
+        '#md-vendor .vs{display:flex;gap:12px;align-items:flex-start;padding:14px 4px;border-bottom:1px solid #eef1f5;cursor:pointer}' +
+        '#md-vendor .vs .bx{flex:0 0 30px;height:30px;border:2px solid #1f3a5f;border-radius:7px;display:flex;align-items:center;justify-content:center;font-size:20px;font-weight:700;color:#1b8a3c}' +
+        '#md-vendor .vs .no{color:#1f3a5f;font-weight:700;margin-right:4px}#md-vendor .vs .t1{font-size:19px;line-height:1.35}#md-vendor .vs .t2{font-size:14px;color:#666;margin-top:2px}' +
+        '#md-vendor .vs.ok .t1{color:#1b8a3c}#md-vendor .note{background:#fff7e6;border:1px solid #f3d9a4;border-radius:10px;padding:10px 12px;font-size:14px;margin-top:16px}' +
+        '@media print{body>*:not(#md-vendor){display:none!important}#md-vendor{position:static!important;overflow:visible!important}#md-vendor .vbar,#md-vendor .note{display:none!important}#md-vendor .vs{break-inside:avoid}}</style>' +
+        '<div class="vb"><div class="vbar">' +
+        '<button class="vbtn" data-v="close">✕ Band karein</button>' +
+        '<button class="vbtn" data-v="lang">' + (lang === 'hi' ? 'English' : 'हिंदी') + '</button>' +
+        '<button class="vbtn pri" data-v="share">📤 WhatsApp / Share</button>' +
+        '<button class="vbtn" data-v="print">🖨 Print / PDF</button></div>' +
+        '<div class="small" style="color:#777;margin-top:12px">RMA FINANCE PRIVATE LIMITED · Maintenance Desk</div>' +
+        '<h2>' + esc(title(task)) + '</h2>' + (other(task) ? '<div class="sub">' + esc(other(task)) + '</div>' : '') +
+        '<div class="meta">📍 ' + esc(task.place || '') + ' &nbsp; 📅 ' + fmtDate(due) + ' &nbsp; ⏰ ' + esc(task.finishBy || '') + '</div>' +
+        task.steps.map(function (st, i) {
+          return '<div class="vs" data-vs="' + i + '"><div class="bx"></div><div><div class="t1"><span class="no">' + (i + 1) + '.</span>' + esc(title(st)) + '</div>' +
+            (other(st) ? '<div class="t2">' + esc(other(st)) + '</div>' : '') + '</div></div>';
+        }).join('') +
+        '<div class="note">ℹ Ye list sirf technician ko dikhane ke liye hai — yahan tick karne se kuch save nahi hota. ' +
+        'Photo aur submit app ke task me hi karein.</div></div>';
+    }
+    draw();
+    document.body.appendChild(ov);
+    ov.addEventListener('click', function (e) {
+      var b = e.target.closest('[data-v]'), st = e.target.closest('[data-vs]');
+      if (st) { st.classList.toggle('ok'); st.querySelector('.bx').textContent = st.classList.contains('ok') ? '✓' : ''; return; }
+      if (!b) return;
+      var v = b.dataset.v;
+      if (v === 'close') ov.remove();
+      else if (v === 'lang') { lang = lang === 'hi' ? 'en' : 'hi'; draw(); }
+      else if (v === 'print') window.print();
+      else if (v === 'share') {
+        var tx = text();
+        if (navigator.share) navigator.share({ title: task.en || task.hi, text: tx }).catch(function () {});
+        else window.open('https://wa.me/?text=' + encodeURIComponent(tx), '_blank');
       }
     });
   }
@@ -609,7 +700,8 @@
     var na = l.steps ? Object.keys(l.steps).filter(function (k) { return l.steps[k].na; }).length : 0;
     return '<div class="card" data-rvopen="' + esc(l.entryId) + '" style="cursor:pointer"><div style="display:flex;gap:9px;align-items:flex-start"><div style="flex:1"><div style="font-weight:600">' + esc(taskTitle(task)) + '</div>' +
       '<div class="small muted" style="margin-top:3px">👤 ' + esc(staffName(l.doneBy)) + ' · ' + esc(task.place) + ' · Due ' + fmtDate(l.due) + '</div>' +
-      '<div class="small muted">Submitted ' + fmtDT(l.submittedAt) + (l.late ? ' · <b style="color:var(--warn)">Late</b>' : '') + '</div></div>' + pill(l.code) + '</div>' +
+      '<div class="small muted">Submitted ' + fmtDT(l.submittedAt) + (l.late ? ' · <b style="color:var(--warn)">Late</b>' : '') + '</div>' +
+      (l.tech ? '<div class="small" style="margin-top:2px">🔧 ' + esc(techLabel(l.tech)) + '</div>' : '') + '</div>' + pill(l.code) + '</div>' +
       (photos.length ? '<div class="thumbs" style="margin-top:10px">' + photos.map(function (p) { return photoImg(p); }).join('') + '</div>' : '') +
       (na ? '<div class="small muted" style="margin-top:6px">' + na + ' step(s) marked N/A</div>' : '') +
       (l.doerRemark ? '<div class="note info" style="margin-bottom:0">' + esc(l.doerRemark) + '</div>' : '') +
